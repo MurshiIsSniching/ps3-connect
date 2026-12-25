@@ -14,8 +14,8 @@ using namespace Gdiplus;
 #include "../test/demo.h"
 #endif
 
-enum { ID_INSTALL = 101, ID_PAIR, ID_DISCONNECT, ID_LANG };
-enum { WM_APP_STATE = WM_APP + 1, WM_APP_LOG, WM_APP_IDLE };
+enum { ID_INSTALL = 101, ID_PAIR, ID_DISCONNECT, ID_LANG, ID_OPEN, ID_EXIT };
+enum { WM_APP_STATE = WM_APP + 1, WM_APP_LOG, WM_APP_IDLE, WM_APP_TRAY };
 static const int W = 720, H = 634;
 
 static HWND g_wnd, g_btn[3], g_lang;
@@ -308,6 +308,75 @@ static void drawButton(const DRAWITEMSTRUCT* d) {
 
 // ---------------------------------------------------------------- прозорец
 
+static NOTIFYICONDATAW g_nid;
+static bool g_tray = false;             // иконата до часовника е създадена
+static UINT g_taskbarCreated;
+
+static std::wstring trayTip() {
+    if (const dev::Controller* c = g_state.find(true))
+        return std::wstring(T(L"PS3 Connect\nСвързан безжично. Батерия: ", L"PS3 Connect\nConnected wirelessly. Battery: ")) + battery(c->battery);
+    return g_state.find(false) ? T(L"PS3 Connect\nСвързан с кабел", L"PS3 Connect\nConnected by cable")
+                               : T(L"PS3 Connect\nНяма свързан контролер", L"PS3 Connect\nNo controller connected");
+}
+static void trayAdd() {
+    g_nid.cbSize = sizeof(g_nid);
+    g_nid.hWnd = g_wnd;
+    g_nid.uID = 1;
+    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    g_nid.uCallbackMessage = WM_APP_TRAY;
+    if (!g_nid.hIcon)
+        g_nid.hIcon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+    lstrcpynW(g_nid.szTip, trayTip().c_str(), 128);
+    g_tray = Shell_NotifyIconW(NIM_ADD, &g_nid);
+}
+static void trayUpdate() {
+    if (!g_tray) { trayAdd(); return; }     // при вход в Windows лентата може още да не е готова
+    std::wstring tip = trayTip();
+    if (tip == g_nid.szTip) return;
+    g_nid.uFlags = NIF_TIP;
+    lstrcpynW(g_nid.szTip, tip.c_str(), 128);
+    Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+}
+static void showWindow() {
+    ShowWindow(g_wnd, IsIconic(g_wnd) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(g_wnd);
+}
+static void hideToTray() {
+    static bool told = false;
+    ShowWindow(g_wnd, SW_HIDE);
+    g_reader.close();
+    g_haveReport = false;
+    if (told) return;
+    told = true;
+    NOTIFYICONDATAW n = g_nid;
+    n.uFlags = NIF_INFO;
+    n.dwInfoFlags = NIIF_INFO;
+    lstrcpynW(n.szInfoTitle, L"PS3 Connect", 64);
+    lstrcpynW(n.szInfo, T(L"Програмата остава тук. За изход: десен бутон върху иконата.",
+                          L"The program stays here. To exit, right-click the icon."), 256);
+    Shell_NotifyIconW(NIM_MODIFY, &n);
+}
+static void trayMenu() {
+    HMENU m = CreatePopupMenu();
+    const dev::Controller* c = g_state.find(true);
+    AppendMenuW(m, MF_STRING, ID_OPEN, T(L"Отвори", L"Open"));
+    AppendMenuW(m, MF_STRING | (c && c->slot && !g_busy ? 0 : MF_GRAYED), ID_DISCONNECT, T(L"Прекъсни контролера", L"Disconnect controller"));
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING, ID_EXIT, T(L"Изход", L"Exit"));
+    SetMenuDefaultItem(m, ID_OPEN, FALSE);
+    POINT p; GetCursorPos(&p);
+    SetForegroundWindow(g_wnd);             // иначе менюто не се затваря при щракване встрани
+    TrackPopupMenu(m, TPM_RIGHTBUTTON, p.x, p.y, 0, g_wnd, nullptr);
+    PostMessageW(g_wnd, WM_NULL, 0, 0);
+    DestroyMenu(m);
+}
+static void quit() {
+    if (g_busy && MessageBoxW(g_wnd, T(L"Операцията още не е приключила. Да затворя ли програмата?", L"The operation has not finished yet. Close the program anyway?"),
+                              L"PS3 Connect", MB_YESNO | MB_ICONWARNING) != IDYES) return;
+    DestroyWindow(g_wnd);
+}
+
 static void setButton(HWND b, const wchar_t* label, bool enabled) {
     wchar_t old[64]; GetWindowTextW(b, old, 64);
     if (wcscmp(old, label)) SetWindowTextW(b, label);
@@ -320,6 +389,7 @@ static void refresh() {
     setButton(g_btn[0], drivers ? T(L"Инсталирани", L"Installed") : T(L"Инсталирай", L"Install"), idle && !drivers);
     setButton(g_btn[1], usb && s.paired(*usb) ? T(L"Сдвои отново", L"Pair again") : T(L"Сдвои", L"Pair"), idle && usb && usb->slot && s.radio);
     setButton(g_btn[2], T(L"Прекъсни", L"Disconnect"), idle && s.find(true) && s.find(true)->slot);
+    trayUpdate();
     InvalidateRect(g_wnd, nullptr, FALSE);
 }
 
@@ -346,6 +416,7 @@ static void onState() {
 }
 
 static void onTimer() {
+    if (!IsWindowVisible(g_wnd)) return;
     const dev::Controller* c = g_state.find(true);
     if (!c) c = g_state.find(false);
     ipc::Report r;
@@ -375,6 +446,7 @@ static void toggleLanguage() {
 }
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == g_taskbarCreated && m) { trayAdd(); return 0; }     // Explorer е рестартиран
     switch (m) {
     case WM_COMMAND:
         if (HIWORD(w) != BN_CLICKED) break;
@@ -382,6 +454,8 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (LOWORD(w) == ID_PAIR) run(pairAll);
         if (LOWORD(w) == ID_DISCONNECT) run(disconnectAll);
         if (LOWORD(w) == ID_LANG) toggleLanguage();
+        if (LOWORD(w) == ID_OPEN) showWindow();
+        if (LOWORD(w) == ID_EXIT) quit();
         return 0;
     case WM_APP_STATE: onState(); return 0;
     case WM_APP_LOG: {
@@ -412,10 +486,13 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_CLOSE:
-        if (g_busy && MessageBoxW(h, T(L"Операцията още не е приключила. Да затворя ли програмата?", L"The operation has not finished yet. Close the program anyway?"), L"PS3 Connect",
-                                  MB_YESNO | MB_ICONWARNING) != IDYES) return 0;
-        break;
-    case WM_DESTROY: g_quit = true; PostQuitMessage(0); return 0;
+        if (g_tray) hideToTray(); else quit();
+        return 0;
+    case WM_APP_TRAY:
+        if (l == WM_LBUTTONUP) showWindow();
+        if (l == WM_RBUTTONUP) trayMenu();
+        return 0;
+    case WM_DESTROY: Shell_NotifyIconW(NIM_DELETE, &g_nid); g_quit = true; PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h, m, w, l);
 }
@@ -423,10 +500,11 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     HANDLE single = CreateMutexW(nullptr, TRUE, L"Local\\PS3ConnectSingleInstance");
     if (single && GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (HWND other = FindWindowW(L"PS3Connect", nullptr)) { ShowWindow(other, SW_RESTORE); SetForegroundWindow(other); }
+        if (HWND other = FindWindowW(L"PS3Connect", nullptr)) { ShowWindow(other, IsIconic(other) ? SW_RESTORE : SW_SHOW); SetForegroundWindow(other); }
         return 0;
     }
     loadLanguage();
+    g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     g_log = T(L"Проверка на системата…", L"Checking the system…");
     GdiplusStartupInput gi; ULONG_PTR token;
     if (GdiplusStartup(&token, &gi, nullptr) != Ok) return 1;

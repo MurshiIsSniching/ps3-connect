@@ -19,6 +19,9 @@ switch with the button in the bottom right corner.
 
 Do not add the controller from the Windows Bluetooth menu; pairing does not work there.
 
+The **X** button hides the program as an icon next to the clock. Click the icon to open it;
+right-click to disconnect the controller or exit.
+
 ## Troubleshooting
 
 - **Not detected by cable:** try another cable; many only charge.
