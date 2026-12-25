@@ -8,6 +8,8 @@
 Интерфейсът е на български и английски. Програмата следва езика на Windows;
 смени го с бутона долу вдясно.
 
+**[⬇ Изтегли PS3Connect.exe](https://github.com/MurshiIsSniching/ps3-connect/raw/main/PS3Connect.exe)**
+
 ## Употреба
 
 1. Включи Bluetooth и стартирай `PS3Connect.exe`.

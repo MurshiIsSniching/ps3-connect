@@ -8,6 +8,8 @@ A Windows 10/11 (64-bit) program that pairs a PlayStation 3 controller
 The interface is in Bulgarian and English. The program follows the Windows language;
 switch with the button in the bottom right corner.
 
+**[⬇ Download PS3Connect.exe](https://github.com/MurshiIsSniching/ps3-connect/raw/main/PS3Connect.exe)**
+
 ## How to use
 
 1. Turn on Bluetooth and run `PS3Connect.exe`.
