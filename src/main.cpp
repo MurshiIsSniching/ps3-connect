@@ -228,10 +228,12 @@ static void card(Graphics& g, int n, REAL y, Mark m, const std::wstring& title, 
     text(g, body, 90, y + 38, 400, 46, 13, DIM);
 }
 
+// Контролерът отчита само пет степени, затова процентите са приблизителни (както в Linux).
 static const wchar_t* battery(BYTE b) {
     switch (b) {
-        case 1: return T(L"почти празна", L"almost empty"); case 2: return T(L"ниска", L"low"); case 3: return T(L"средна", L"medium"); case 4: return T(L"висока", L"high");
-        case 5: return T(L"пълна", L"full"); case 0xEE: return T(L"зарежда се", L"charging"); case 0xEF: return T(L"заредена", L"charged"); default: return T(L"неизвестна", L"unknown");
+        case 1: return L"~5%"; case 2: return L"~25%"; case 3: return L"~50%"; case 4: return L"~75%"; case 5: return L"~100%";
+        case 0xEE: return T(L"зарежда се", L"charging"); case 0xEF: return T(L"заредена", L"charged");
+        default: return T(L"неизвестна", L"unknown");
     }
 }
 
@@ -280,7 +282,6 @@ static void tester(Graphics& g, REAL y) {
     face(g, b & 0x80, 584, y + 125, 3, Color(255, 232, 136, 206));
 }
 
-// Контролерът отчита само пет степени, затова няма проценти.
 static void batteryField(Graphics& g, REAL x, REAL y) {
     const dev::Controller* c = g_state.find(true);
     if (!c) c = g_state.find(false);
