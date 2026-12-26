@@ -18,6 +18,8 @@ static const GUID kDsHidMiniInterface =
 #define DSHM_FMTID {0x3fecf510, 0xcc94, 0x4fbe, {0x88, 0x39, 0x73, 0x82, 0x01, 0xf8, 0x4d, 0x59}}
 static const DEVPROPKEY kBattery  = {DSHM_FMTID, 2};
 static const DEVPROPKEY kIpcSlot  = {DSHM_FMTID, 6};
+static const DEVPROPKEY kHidMode =       // активен режим: 4 = DS4Windows, 5 = XInput
+    {{0x6d293077, 0xc3d6, 0x4062, {0x95, 0x97, 0xbe, 0x43, 0x89, 0x40, 0x4c, 0x02}}, 2};
 static const DEVPROPKEY kHostAddress =   // адрес на хоста, записан в контролера (UINT64)
     {{0xa92f26ca, 0xeda7, 0x4b1d, {0x9d, 0xb2, 0x27, 0xb6, 0x8a, 0xa5, 0xa2, 0xeb}}, 1};
 static const DEVPROPKEY kDeviceAddress = // собствен адрес на контролера (низ)
@@ -30,6 +32,7 @@ struct Controller {
     bool hasHost = false;
     ULONGLONG host = 0;
     BYTE battery = 0;
+    BYTE mode = 0;
     UINT32 slot = 0;          // 0 = непознат
 };
 
@@ -38,6 +41,8 @@ struct Snapshot {
     ULONGLONG radioAddress = 0;
     bool bthps3 = false;      // инсталиран и достатъчно нов
     bool dshidmini = false;
+    bool vigem = false;       // драйверът за виртуални контролери
+    bool psMode = false;      // в настройките е избран видът PlayStation
     bool rawUsb = false;      // контролер на кабел без драйвера DsHidMini
     std::vector<Controller> controllers;
 
@@ -120,6 +125,15 @@ inline bool dsHidMiniInstalled() {
                         L"Version", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, v, &size) == ERROR_SUCCESS;
 }
 
+inline bool interfacePresent(const GUID& g) {
+    HDEVINFO set = SetupDiGetClassDevsW(&g, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (set == INVALID_HANDLE_VALUE) return false;
+    SP_DEVINFO_DATA d = {sizeof(d)};
+    bool found = SetupDiEnumDeviceInfo(set, 0, &d);
+    SetupDiDestroyDeviceInfoList(set);
+    return found;
+}
+
 inline Snapshot scan() {
     Snapshot s;
     s.radio = readRadio(s.radioAddress);
@@ -140,6 +154,7 @@ inline Snapshot scan() {
             }
             c.hasHost = readProperty(set, d, kHostAddress, DEVPROP_TYPE_UINT64, c.host);
             readProperty(set, d, kBattery, DEVPROP_TYPE_BYTE, c.battery);
+            readProperty(set, d, kHidMode, DEVPROP_TYPE_BYTE, c.mode);
             readProperty(set, d, kIpcSlot, DEVPROP_TYPE_UINT32, c.slot);
             s.controllers.push_back(c);
             s.dshidmini = true;

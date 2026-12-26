@@ -52,8 +52,8 @@ inline bool get(const std::wstring& url, const std::function<bool(const char*, D
     }
 }
 
-// Първият MSI от стабилна версия в отговора на GitHub API (подреден от най-нова).
-inline std::string pickMsi(const std::string& json, const std::string& repo) {
+// Първият инсталатор (.msi или .exe) от стабилна версия в отговора на GitHub API (подреден от най-нова).
+inline std::string pickInstaller(const std::string& json, const std::string& repo, const std::string& ext) {
     const std::string prefix = "https://github.com/nefarius/" + repo + "/releases/download/";
     const std::string key = "\"browser_download_url\"";
     for (size_t p = json.find(key); p != std::string::npos; p = json.find(key, p + 1)) {
@@ -63,7 +63,7 @@ inline std::string pickMsi(const std::string& json, const std::string& repo) {
         if (b == std::string::npos) break;
         std::string url = json.substr(a, b - a);
         if (_strnicmp(url.c_str(), prefix.c_str(), prefix.size()) != 0) continue;
-        if (url.size() < 4 || url.substr(url.size() - 4) != ".msi" || url.find("x64") == std::string::npos) continue;
+        if (url.size() < 4 || url.substr(url.size() - 4) != ext || url.find("x64") == std::string::npos) continue;
         size_t pre = json.rfind("\"prerelease\"", p);
         if (pre != std::string::npos) {
             size_t v = json.find_first_not_of(" :\t\r\n", pre + 12);
@@ -99,11 +99,12 @@ inline std::wstring verifiedSigner(const std::wstring& file) {
     return name;
 }
 
-// Стартира MSI с неговия прозорец (лиценз + UAC) и чака края му.
-inline DWORD runMsi(HWND owner, const std::wstring& file) {
+// Стартира инсталатора с неговия прозорец (лиценз + UAC) и чака края му.
+inline DWORD runInstaller(HWND owner, const std::wstring& file) {
     wchar_t sys[MAX_PATH];
     GetSystemDirectoryW(sys, MAX_PATH);
     std::wstring exe = std::wstring(sys) + L"\\msiexec.exe", args = L"/i \"" + file + L"\"";
+    if (file.size() > 4 && !_wcsicmp(file.c_str() + file.size() - 4, L".exe")) { exe = file; args.clear(); }
     SHELLEXECUTEINFOW e = {sizeof(e)};
     e.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
     e.hwnd = owner;

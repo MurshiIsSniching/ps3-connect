@@ -2,6 +2,8 @@
 #include "device.h"
 #include "ipc.h"
 #include "install.h"
+#include "config.h"
+#include "bridge.h"
 #include <objidl.h>
 #include <gdiplus.h>
 #include <windowsx.h>
@@ -14,11 +16,11 @@ using namespace Gdiplus;
 #include "../test/demo.h"
 #endif
 
-enum { ID_INSTALL = 101, ID_PAIR, ID_DISCONNECT, ID_LANG, ID_OPEN, ID_EXIT };
+enum { ID_INSTALL = 101, ID_PAIR, ID_DISCONNECT, ID_STYLE, ID_LANG, ID_OPEN, ID_EXIT };
 enum { WM_APP_STATE = WM_APP + 1, WM_APP_LOG, WM_APP_IDLE, WM_APP_TRAY };
-static const int W = 720, H = 634;
+static const int W = 720, H = 736;
 
-static HWND g_wnd, g_btn[3], g_lang;
+static HWND g_wnd, g_btn[4], g_lang;
 static std::atomic<bool> g_en{false};
 static const wchar_t* T(const wchar_t* bg, const wchar_t* en) { return g_en ? en : bg; }
 static double g_scale = 1;
@@ -31,6 +33,7 @@ static std::atomic<bool> g_busy{false}, g_quit{false};
 static bool g_restart = false;          // току-що са инсталирани драйвери
 static ipc::InputReader g_reader;
 static ipc::Report g_report;
+static bridge::Bridge g_bridge;
 static bool g_haveReport = false;
 
 static const Color BG(255, 18, 20, 27), CARD(255, 29, 32, 42), LINE(255, 52, 57, 73), FG(255, 236, 238, 244),
@@ -78,7 +81,7 @@ static void disconnectAll(dev::Snapshot s) {
     log(T(L"Безжичната връзка е прекъсната. Натисни PS, за да се свържеш отново.", L"Wireless connection closed. Press PS to reconnect."));
 }
 
-static bool installOne(const wchar_t* repo) {
+static bool installOne(const wchar_t* repo, const char* ext = ".msi") {
     std::wstring name = repo;
     std::string repoA(name.begin(), name.end());
     log(T(L"Търся последната версия на ", L"Looking for the latest version of ") + name + L"…");
@@ -87,9 +90,9 @@ static bool installOne(const wchar_t* repo) {
     std::string url;
     if (install::get(L"https://api.github.com/repos/nefarius/" + name + L"/releases?per_page=20",
                      [&](const char* p, DWORD n, ULONGLONG) { json.append(p, n); return json.size() < 16u << 20; }))
-        url = install::pickMsi(json, repoA);
+        url = install::pickInstaller(json, repoA, ext);
     if (url.empty()) {
-        log(T(L"Не можах да намеря инсталатора на ", L"Could not find the installer for ") + name + T(L". Изтегли .msi файла от отворената страница.", L". Download the .msi file from the page that opened."));
+        log(T(L"Не можах да намеря инсталатора на ", L"Could not find the installer for ") + name + T(L". Изтегли инсталатора от отворената страница.", L". Download the installer from the page that opened."));
         ShellExecuteW(g_wnd, L"open", (L"https://github.com/nefarius/" + name + L"/releases").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         return false;
     }
@@ -97,7 +100,7 @@ static bool installOne(const wchar_t* repo) {
     wchar_t dir[MAX_PATH + 1], unique[64];
     GetTempPathW(MAX_PATH, dir);
     swprintf(unique, 64, L"PS3Connect-%lu-%llu-", GetCurrentProcessId(), (unsigned long long)GetTickCount64());
-    std::wstring file = std::wstring(dir) + unique + name + L".msi";
+    std::wstring file = std::wstring(dir) + unique + name + std::wstring(ext, ext + 4);
     HANDLE f = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { log(T(L"Не мога да запиша във временната папка.", L"Cannot write to the temporary folder.")); return false; }
     ULONGLONG got = 0;
@@ -126,7 +129,7 @@ static bool installOne(const wchar_t* repo) {
             log(T(L"Инсталацията е отказана.", L"Installation cancelled."));
         } else {
             log(T(L"Следвай стъпките в инсталатора на ", L"Follow the steps in the installer for ") + name + L"…");
-            DWORD code = install::runMsi(g_wnd, file);
+            DWORD code = install::runInstaller(g_wnd, file);
             installed = code == 0 || code == ERROR_SUCCESS_REBOOT_REQUIRED || code == ERROR_SUCCESS_REBOOT_INITIATED;
             if (!installed)
                 log(code == ERROR_INSTALL_USEREXIT ? T(L"Инсталацията на ", L"Installation cancelled: ") + name + T(L" е отказана.", L".")
@@ -142,6 +145,32 @@ static void installDrivers(dev::Snapshot s) {
     if (!s.dshidmini && !installOne(L"DsHidMini")) return;
     PostMessageW(g_wnd, WM_APP_IDLE, 1, 0);
     log(T(L"Драйверите са инсталирани. Рестартирай компютъра, преди да продължиш.", L"The drivers are installed. Restart the computer before you continue."));
+}
+
+static void switchStyle(dev::Snapshot s) {
+    bool ps = !s.psMode;
+    if (ps && !dev::interfacePresent(bridge::kViGEmInterface)) {
+        if (!installOne(L"ViGEmBus", ".exe")) return;
+        for (int i = 0; i < 20 && !dev::interfacePresent(bridge::kViGEmInterface); i++) Sleep(500);
+        if (!dev::interfacePresent(bridge::kViGEmInterface)) {
+            log(T(L"ViGEmBus е инсталиран. Рестартирай компютъра и натисни бутона отново.", L"ViGEmBus is installed. Restart the computer and press the button again."));
+            return;
+        }
+    }
+    switch (config::apply(ps ? "DS4Windows" : "XInput")) {
+        case config::Result::Ok: break;
+        case config::Result::Missing: log(T(L"Не намирам настройките на DsHidMini. Отвори веднъж DsHidMini ControlApp и опитай пак.", L"DsHidMini settings not found. Open DsHidMini ControlApp once and try again.")); return;
+        case config::Result::Invalid: log(T(L"Файлът с настройки на DsHidMini е повреден. Запази го наново от DsHidMini ControlApp.", L"The DsHidMini settings file is damaged. Save it again from DsHidMini ControlApp.")); return;
+        case config::Result::Denied: log(T(L"Няма права за промяна. Стартирай DsHidMini ControlApp като администратор веднъж и опитай пак.", L"No permission to change the settings. Run DsHidMini ControlApp as administrator once and try again.")); return;
+    }
+    // Режимът се прилага при следващото свързване.
+    bool cut = false;
+    for (auto& c : s.controllers)
+        if (c.wireless && c.slot) { ipc::Reply r = ipc::send(ipc::DisconnectBluetooth, c.slot); cut = r.result == ipc::Result::Ok && r.status >= 0; }
+    if (s.find(false)) log(T(L"Готово. Извади кабела и го включи отново.", L"Done. Unplug the cable and plug it in again."));
+    else if (cut) log(T(L"Готово. Натисни PS, за да се свърже контролерът отново.", L"Done. Press PS to reconnect the controller."));
+    else if (s.find(true)) log(T(L"Готово. Изключи контролера (задръж PS) и го включи отново.", L"Done. Turn the controller off (hold PS) and on again."));
+    else log(T(L"Готово. Ще важи при следващото свързване.", L"Done. It applies the next time you connect."));
 }
 
 static void run(void (*fn)(dev::Snapshot)) {
@@ -285,8 +314,17 @@ static void paint(Graphics& g) {
     else t = T(L"Ако контролерът вече е сдвоен, натисни бутона PS и изчакай няколко секунди.", L"If the controller is already paired, press the PS button and wait a few seconds.");
     card(g, 3, 282, bt ? Done : paired ? Now : Wait, T(L"Безжична връзка", L"Wireless connection"), t);
 
-    tester(g, 384);
-    text(g, g_log, 20, 582, 575, 40, 13, FG);
+    BYTE want = s.psMode ? 4 : 5;
+    const dev::Controller* c = bt ? bt : usb;
+    if (c && c->mode && s.psMode != (c->mode == 4)) t = usb && !bt ? T(L"Извади и включи кабела, за да влезе промяната в сила.", L"Unplug and replug the cable to apply the change.")
+                                                             : T(L"Свържи контролера отново, за да влезе промяната в сила.", L"Reconnect the controller to apply the change.");
+    else if (s.psMode && !s.vigem) t = T(L"Липсва драйверът ViGEmBus. Върни на Xbox и избери PlayStation отново.", L"The ViGEmBus driver is missing. Switch to Xbox, then to PlayStation again.");
+    else if (s.psMode) t = T(L"Игрите виждат PS4 контролер. Дръж програмата пусната, може и скрита.", L"Games see a PS4 controller. Keep this program running; it can be hidden.");
+    else t = T(L"Игрите показват Xbox бутони. Оттук можеш да ги смениш на PlayStation.", L"Games show Xbox buttons. You can switch them to PlayStation here.");
+    card(g, 4, 384, c && c->mode == want && (!s.psMode || g_bridge.active()) ? Done : Wait, T(L"Бутони в игрите", L"Buttons in games"), t);
+
+    tester(g, 486);
+    text(g, g_log, 20, 684, 575, 40, 13, FG);
 }
 
 static void drawButton(const DRAWITEMSTRUCT* d) {
@@ -374,6 +412,10 @@ static void trayMenu() {
 static void quit() {
     if (g_busy && MessageBoxW(g_wnd, T(L"Операцията още не е приключила. Да затворя ли програмата?", L"The operation has not finished yet. Close the program anyway?"),
                               L"PS3 Connect", MB_YESNO | MB_ICONWARNING) != IDYES) return;
+    if (g_state.psMode && g_state.dshidmini &&
+        MessageBoxW(g_wnd, T(L"Избран е видът PlayStation. Докато програмата е спряна, игрите няма да виждат контролера.\n\nДа изляза ли?",
+                             L"PlayStation buttons are selected. While this program is closed, games will not see the controller.\n\nExit anyway?"),
+                    L"PS3 Connect", MB_YESNO | MB_ICONWARNING) != IDYES) return;
     DestroyWindow(g_wnd);
 }
 
@@ -389,13 +431,14 @@ static void refresh() {
     setButton(g_btn[0], drivers ? T(L"Инсталирани", L"Installed") : T(L"Инсталирай", L"Install"), idle && !drivers);
     setButton(g_btn[1], usb && s.paired(*usb) ? T(L"Сдвои отново", L"Pair again") : T(L"Сдвои", L"Pair"), idle && usb && usb->slot && s.radio);
     setButton(g_btn[2], T(L"Прекъсни", L"Disconnect"), idle && s.find(true) && s.find(true)->slot);
+    setButton(g_btn[3], s.psMode ? T(L"Смени на Xbox", L"Switch to Xbox") : T(L"Смени на PlayStation", L"Switch to PlayStation"), idle && s.dshidmini);
     trayUpdate();
     InvalidateRect(g_wnd, nullptr, FALSE);
 }
 
 static std::string signature(const dev::Snapshot& s) {
     std::string r;
-    for (auto& c : s.controllers) r += std::string(c.instanceId.begin(), c.instanceId.end()) + "#" + std::to_string(c.slot) + ";";
+    for (auto& c : s.controllers) r += std::string(c.instanceId.begin(), c.instanceId.end()) + "#" + std::to_string(c.slot) + "/" + std::to_string(c.mode) + ";";
     return r;
 }
 
@@ -405,6 +448,13 @@ static void onState() {
     bool hadBt = g_state.find(true);
     // При промяна пускаме споделената памет, за да може драйверът да я създаде наново.
     if (signature(n) != signature(g_state)) { g_reader.close(); g_haveReport = false; }
+    if (signature(n) != signature(g_state) || n.vigem != g_state.vigem) {
+        std::set<UINT32> slots;
+        // Един и същ контролер по кабел и безжично не бива да стане два.
+        for (auto& c : n.controllers)
+            if (c.slot && c.mode == 4 && (c.wireless || !n.find(true))) slots.insert(c.slot);
+        g_bridge.set(slots);
+    }
     g_state = n;
     if (!g_busy) {
         if (n.find(true) && !hadBt) g_log = T(L"Контролерът е свързан безжично и е готов за игра.", L"The controller is connected wirelessly and ready to play.");
@@ -425,7 +475,7 @@ static void onTimer() {
     if (have != g_haveReport || (have && memcmp(&r, &g_report, 10))) {   // само бутони и стикове, без сензорите
         g_haveReport = have;
         if (have) g_report = r;
-        RECT a = {0, (LONG)(384 * g_scale), (LONG)(W * g_scale), (LONG)(574 * g_scale)};
+        RECT a = {0, (LONG)(486 * g_scale), (LONG)(W * g_scale), (LONG)(676 * g_scale)};
         InvalidateRect(g_wnd, &a, FALSE);
     }
 }
@@ -453,6 +503,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (LOWORD(w) == ID_INSTALL) run(installDrivers);
         if (LOWORD(w) == ID_PAIR) run(pairAll);
         if (LOWORD(w) == ID_DISCONNECT) run(disconnectAll);
+        if (LOWORD(w) == ID_STYLE) run(switchStyle);
         if (LOWORD(w) == ID_LANG) toggleLanguage();
         if (LOWORD(w) == ID_OPEN) showWindow();
         if (LOWORD(w) == ID_EXIT) quit();
@@ -529,23 +580,30 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         work.left + (work.right - work.left - ww) / 2, work.top + std::max(0L, (work.bottom - work.top - wh) / 2),
         ww, wh, nullptr, nullptr, inst, nullptr);
     if (!g_wnd) return 1;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 4; i++)
         g_btn[i] = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED | BS_OWNERDRAW,
             (int)(516 * g_scale), (int)((78 + 102 * i + 28) * g_scale), (int)(166 * g_scale), (int)(36 * g_scale),
             g_wnd, (HMENU)(INT_PTR)(ID_INSTALL + i), inst, nullptr);
     g_lang = CreateWindowExW(0, L"BUTTON", T(L"English", L"Български"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        (int)(605 * g_scale), (int)(582 * g_scale), (int)(95 * g_scale), (int)(32 * g_scale),
+        (int)(605 * g_scale), (int)(684 * g_scale), (int)(95 * g_scale), (int)(32 * g_scale),
         g_wnd, (HMENU)(INT_PTR)ID_LANG, inst, nullptr);
     refresh();
     ShowWindow(g_wnd, show);
     SetTimer(g_wnd, 1, 33, nullptr);
 
+    // Windows 11 забавя таймерите на програми със скрит прозорец.
+    PROCESS_POWER_THROTTLING_STATE power = {1, 0x1 | 0x4, 0};
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &power, sizeof(power));
+    g_bridge.start();
     std::thread poll([] {
         while (!g_quit) {
 #ifdef DEMO
             dev::Snapshot s = demoState();
 #else
             dev::Snapshot s = dev::scan();
+            s.vigem = dev::interfacePresent(bridge::kViGEmInterface);
+            std::string json;
+            s.psMode = config::load(json) && config::getMode(json) == "DS4Windows";
 #endif
             { std::lock_guard<std::mutex> l(g_lock); g_next = s; }
             PostMessageW(g_wnd, WM_APP_STATE, 0, 0);
@@ -556,6 +614,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     while (GetMessageW(&msg, nullptr, 0, 0) > 0)
         if (!IsDialogMessageW(g_wnd, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     poll.join();
+    g_bridge.stop();
     g_reader.close();
     ExitProcess(0);     // не чака прекъсната инсталация във фонова нишка
 }

@@ -11,6 +11,8 @@ static dev::Snapshot demoState() {
     c.address = L"04:76:6E:12:34:56"; c.slot = 1; c.battery = 0xEE;
     c.instanceId = L"USB\\DEMO"; c.hasHost = true; c.host = n == 1 ? 0x112233445566ull : s.radioAddress;
     if (n == 3) { c.wireless = true; c.battery = 4; c.instanceId = L"BTHPS3BUS\\DEMO"; }
+    s.vigem = true; s.psMode = GetEnvironmentVariableW(L"PS3_STYLE", v, 8) > 0;
+    c.mode = s.psMode ? 4 : 5;
     s.controllers.push_back(c);
     return s;
 }

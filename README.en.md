@@ -24,6 +24,17 @@ Do not add the controller from the Windows Bluetooth menu; pairing does not work
 The **X** button hides the program as an icon next to the clock. Click the icon to open it;
 right-click to disconnect the controller or exit.
 
+## PlayStation buttons in games
+
+By default games see an Xbox controller. Press **Switch to PlayStation** and reconnect the controller:
+the program creates a virtual PS4 controller. The first time, it installs the
+[ViGEmBus](https://github.com/nefarius/ViGEmBus) driver.
+
+- Keep the program running while you play; it can be hidden next to the clock. Do not run DS4Windows at the same time.
+- **SELECT** is a touchpad press and **PS + SELECT** is SHARE.
+- If you still see Xbox buttons in Steam: right-click the game → Properties → Controller → Disable Steam Input.
+- The button changes the mode for all controllers. If you change settings in DsHidMini ControlApp, press it again.
+
 ## Troubleshooting
 
 - **Not detected by cable:** try another cable; many only charge.
@@ -36,3 +47,5 @@ right-click to disconnect the controller or exit.
 
 Run `./build.sh` on Linux or WSL (package `g++-mingw-w64-x86-64`). `test/test.cpp` checks the driver
 communication against a mock. The drivers are separate projects by Nefarius and are not included here.
+
+`third_party/ViGEmClient` is a library by Nefarius under the MIT license.

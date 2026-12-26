@@ -5,7 +5,7 @@
 
 namespace ipc {
 
-enum Command : UINT32 { PairToCurrentHost = 6, DisconnectBluetooth = 7 };
+enum Command : UINT32 { SetRumble = 4, PairToCurrentHost = 6, DisconnectBluetooth = 7 };
 
 #pragma pack(push, 1)
 struct Header { UINT32 type, target, command, index, size; };
@@ -28,7 +28,7 @@ inline DWORD granularity() { SYSTEM_INFO i; GetSystemInfo(&i); return i.dwAlloca
 
 // Обектите се отварят само за времето на командата: ако останат отворени,
 // драйверът не може да ги създаде наново при следващото свързване.
-inline Reply send(Command command, UINT32 slot, DWORD timeoutMs = 5000) {
+inline Reply send(Command command, UINT32 slot, DWORD timeoutMs = 5000, const BYTE* data = nullptr, UINT32 size = 0) {
     Reply r = {Result::Unavailable, 0, 0};
     HANDLE mutex = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, L"Global\\DsHidMiniCommandMutex");
     HANDLE request = OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, L"Global\\DsHidMiniReadEvent");
@@ -46,7 +46,8 @@ inline Reply send(Command command, UINT32 slot, DWORD timeoutMs = 5000) {
             m->h.target = 2;                // DEVICE
             m->h.command = command;
             m->h.index = slot;
-            m->h.size = sizeof(Header);
+            m->h.size = sizeof(Header) + size;
+            for (UINT32 i = 0; i < size; i++) ((volatile BYTE*)m)[sizeof(Header) + i] = data[i];
             MemoryBarrier();
             SetEvent(request);
             if (WaitForSingleObject(done, timeoutMs) != WAIT_OBJECT_0) {
@@ -69,6 +70,11 @@ inline Reply send(Command command, UINT32 slot, DWORD timeoutMs = 5000) {
     return r;
 }
 
+inline Reply setRumble(UINT32 slot, BYTE large, BYTE small) {
+    BYTE d[2] = {large, small};
+    return send(SetRumble, slot, 1000, d, 2);
+}
+
 // Чете последното състояние на бутоните без администраторски права.
 class InputReader {
     HANDLE map_ = nullptr;
@@ -80,7 +86,7 @@ public:
         if (map_) CloseHandle(map_);
         view_ = nullptr; map_ = nullptr;
     }
-    bool read(UINT32 slot, Report& out) {
+    bool read(UINT32 slot, Report& out, LONG* sequence = nullptr) {
         DWORD g = granularity();
         if (slot < 1 || slot * sizeof(ReportSlot) > g) return false;
         if (!view_) {
@@ -95,6 +101,7 @@ public:
             if (a & 1) { YieldProcessor(); continue; }
             memcpy(&out, (const void*)&s->report, sizeof(out));
             MemoryBarrier();
+            if (sequence) *sequence = a;
             if (a == s->sequence) return s->slot == slot && out.id == 1;
         }
         return false;
