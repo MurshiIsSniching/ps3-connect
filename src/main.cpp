@@ -280,6 +280,27 @@ static void tester(Graphics& g, REAL y) {
     face(g, b & 0x80, 584, y + 125, 3, Color(255, 232, 136, 206));
 }
 
+// Контролерът отчита само пет степени, затова няма проценти.
+static void batteryField(Graphics& g, REAL x, REAL y) {
+    const dev::Controller* c = g_state.find(true);
+    if (!c) c = g_state.find(false);
+    BYTE v = c ? c->battery : 0;
+    if (c && !v && g_haveReport) v = g_report.battery;
+    bool charging = v == 0xEE;
+    int bars = v == 0xEF ? 5 : v <= 5 ? v : 0;
+    Color col = charging || bars >= 3 ? GREEN : bars == 2 ? AMBER : bars == 1 ? Color(255, 240, 90, 90) : LINE;
+    text(g, T(L"Батерия", L"Battery"), x - 2, y, 160, 18, 12, DIM);
+    box(g, x + 1, y + 19, 50, 22, 5, CARD, col);
+    SolidBrush b(col);
+    g.FillRectangle(&b, x + 52, y + 26, 3.f, 8.f);
+    for (int i = 0; i < bars; i++) g.FillRectangle(&b, x + 5 + i * 8.6f, y + 23, 7.f, 14.f);
+    if (charging) {
+        PointF bolt[] = {{x + 29, y + 21}, {x + 19, y + 31}, {x + 25, y + 31}, {x + 22, y + 39}, {x + 33, y + 28}, {x + 27, y + 28}};
+        g.FillPolygon(&b, bolt, 6);
+    }
+    text(g, c ? battery(v) : T(L"няма контролер", L"no controller"), x + 60, y + 21, 112, 20, 13, bars || charging ? col : DIM, true);
+}
+
 static void paint(Graphics& g) {
     const auto& s = g_state;
     const dev::Controller* usb = s.find(false); const dev::Controller* bt = s.find(true);
@@ -287,7 +308,8 @@ static void paint(Graphics& g) {
     bool paired = usb && s.paired(*usb);
 
     text(g, L"PS3 Connect", 20, 14, 400, 34, 24, FG, true);
-    text(g, T(L"Контролер за PlayStation 3 – от кабел към безжична връзка", L"PlayStation 3 controller – from cable to wireless"), 21, 47, 480, 20, 13, DIM);
+    text(g, T(L"PS3 контролер – от кабел към безжично", L"PS3 controller – from cable to wireless"), 21, 47, 480, 20, 13, DIM);
+    batteryField(g, 305, 14);
     std::wstring radio = s.radio ? T(L"Bluetooth: включен", L"Bluetooth: on") : T(L"Bluetooth: няма или е изключен", L"Bluetooth: missing or off");
     text(g, radio, 430, 18, 270, 20, 13, s.radio ? GREEN : AMBER, true, StringAlignmentFar);
     if (s.radio) text(g, dev::formatAddress(s.radioAddress), 430, 38, 270, 20, 12, DIM, false, StringAlignmentFar);
@@ -308,7 +330,7 @@ static void paint(Graphics& g) {
     else t = T(L"Свържи контролера с USB кабел, който пренася данни.", L"Connect the controller with a USB cable that carries data.");
     card(g, 2, 180, paired || (bt && !usb) ? Done : drivers || s.rawUsb ? Now : Wait, T(L"Свързване с кабел", L"Cable connection"), t);
 
-    if (bt) t = T(L"Свързан безжично. Батерия: ", L"Connected wirelessly. Battery: ") + std::wstring(battery(bt->battery)) + T(L". Адрес: ", L". Address: ") + (bt->address.empty() ? T(L"неизвестен", L"unknown") : bt->address);
+    if (bt) t = T(L"Свързан безжично. Адрес: ", L"Connected wirelessly. Address: ") + (bt->address.empty() ? T(L"неизвестен", L"unknown") : bt->address);
     else if (!s.radio) t = T(L"Включи Bluetooth в Windows или постави Bluetooth адаптер.", L"Turn on Bluetooth in Windows or plug in a Bluetooth adapter.");
     else if (usb) t = paired ? T(L"Сега извади кабела и натисни бутона PS.", L"Now unplug the cable and press the PS button.") : T(L"Първо сдвои контролера.", L"Pair the controller first.");
     else t = T(L"Ако контролерът вече е сдвоен, натисни бутона PS и изчакай няколко секунди.", L"If the controller is already paired, press the PS button and wait a few seconds.");
